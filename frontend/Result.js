@@ -466,12 +466,14 @@ async function initSupportPortal() {
     const qrHint = $('support-qr-hint');
     const qrName = $('support-qr-name');
     const qrVpa = $('support-qr-vpa');
+    const qrModeButton = $('support-qr-mode');
     const status = $('support-status');
     const amountInput = $('support-custom-amount');
     const amountButtons = Array.from(document.querySelectorAll('[data-support-amount]'));
-    if (![widget, toggleButton, closeButton, panel, payLink, gpayLink, payLabel, copyButton, upiDisplay, qrCard, qrImage, qrHint, qrName, qrVpa, status, amountInput].every(Boolean)) return;
+    if (![widget, toggleButton, closeButton, panel, payLink, gpayLink, payLabel, copyButton, upiDisplay, qrCard, qrImage, qrHint, qrName, qrVpa, qrModeButton, status, amountInput].every(Boolean)) return;
     const userAgent = navigator.userAgent || '';
     const isAndroid = /Android/i.test(userAgent);
+    const isIOS = /iPhone|iPad|iPod/i.test(userAgent) || (/Macintosh/i.test(userAgent) && navigator.maxTouchPoints > 1);
     const canLaunchUpiApp = navigator.userAgentData?.mobile === true
         || /Android|iPhone|iPad|iPod|IEMobile|Windows Phone/i.test(userAgent)
         || (/Macintosh/i.test(userAgent) && navigator.maxTouchPoints > 1);
@@ -479,6 +481,7 @@ async function initSupportPortal() {
     let request = null;
     let revision = 0;
     let timer = null;
+    let switchQr = null;
     const setAmountControls = (enabled) => {
         amountInput.disabled = !enabled;
         amountButtons.forEach(button => { button.disabled = !enabled; });
@@ -494,6 +497,10 @@ async function initSupportPortal() {
         upiDisplay.hidden = true;
         upiDisplay.textContent = '';
         qrCard.hidden = true;
+        qrImage.onload = qrImage.onerror = null;
+        qrImage.hidden = true;
+        qrModeButton.hidden = true;
+        switchQr = null;
         qrImage.removeAttribute('src');
         qrName.textContent = qrVpa.textContent = qrHint.textContent = '';
     };
@@ -535,27 +542,56 @@ async function initSupportPortal() {
             const name = data.display_name;
             if (typeof upiId !== 'string' || !/^[A-Za-z0-9._-]{2,128}@[A-Za-z][A-Za-z0-9.-]{1,63}$/.test(upiId)
                 || typeof name !== 'string' || !name.trim() || name.length > 70
-                || data.amount !== amount || typeof data.payment_uri !== 'string' || !data.payment_uri.startsWith('upi://pay?')
-                || typeof data.qr_data !== 'string' || !/^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(data.qr_data)) {
+                || data.amount !== amount || typeof data.payment_uri !== 'string' || !data.payment_uri.startsWith('upi://pay?')) {
                 throw new Error('Invalid payment details');
             }
             const params = new URLSearchParams(data.payment_uri.slice('upi://pay?'.length));
             if (params.get('pa') !== upiId || params.get('pn') !== name || params.get('am') !== amount.toFixed(2) || params.get('cu') !== 'INR') {
                 throw new Error('Inconsistent payment details');
             }
-            // Validate the QR image loads before exposing any payment controls.
-            const image = new Image();
-            image.src = data.qr_data;
-            await image.decode();
-            if (expectedRevision !== revision || panel.hidden) return;
             recipient = upiId;
             upiDisplay.textContent = `UPI ID: ${upiId}`;
             upiDisplay.hidden = false;
             qrName.textContent = name;
             qrVpa.textContent = upiId;
-            qrHint.textContent = `Scan with your UPI app to contribute ₹${amount.toLocaleString('en-IN')}. Verify the recipient and amount before paying.`;
-            qrImage.src = data.qr_data;
-            qrCard.hidden = false;
+            // QR availability is independent of app links and manual payment.
+            // The original QR is allowed only when the server confirms its exact recipient.
+            const originalAvailable = data.original_qr === true;
+            const dynamicAvailable = typeof data.qr_data === 'string'
+                && /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(data.qr_data);
+            let dynamicFailed = !dynamicAvailable;
+            let originalFailed = !originalAvailable;
+            let currentMode = '';
+            const showQr = (mode) => {
+                if (expectedRevision !== revision || panel.hidden) return;
+                const original = mode === 'original';
+                if ((original && originalFailed) || (!original && dynamicFailed)) {
+                    qrCard.hidden = true;
+                    qrModeButton.hidden = true;
+                    switchQr = null;
+                    return;
+                }
+                currentMode = mode;
+                qrImage.hidden = false;
+                qrCard.hidden = false;
+                qrImage.alt = original ? 'Original recipient UPI QR code' : 'Amount-specific UPI QR code';
+                qrHint.textContent = original
+                    ? `Scan the original QR in your UPI app and manually enter ₹${amount.toLocaleString('en-IN')}. Verify the recipient before paying.`
+                    : `Scan with your UPI app to contribute ₹${amount.toLocaleString('en-IN')}. Verify the recipient and amount before paying.`;
+                qrModeButton.textContent = original ? 'Use amount-specific QR' : 'Use original UPI QR';
+                qrModeButton.hidden = dynamicFailed || originalFailed;
+                qrImage.onerror = () => {
+                    if (expectedRevision !== revision || panel.hidden || currentMode !== mode) return;
+                    if (original) originalFailed = true; else dynamicFailed = true;
+                    if (!original && !originalFailed) showQr('original');
+                    else if (original && !dynamicFailed) showQr('dynamic');
+                    else { qrCard.hidden = true; qrModeButton.hidden = true; switchQr = null; }
+                };
+                qrImage.src = original ? `${API_URL}/support_upi_qr.png` : data.qr_data;
+            };
+            switchQr = () => showQr(currentMode === 'original' ? 'dynamic' : 'original');
+            if (!dynamicFailed) showQr('dynamic');
+            else if (!originalFailed) showQr('original');
             copyButton.disabled = false;
             setAmountControls(true);
             if (canLaunchUpiApp) {
@@ -564,14 +600,16 @@ async function initSupportPortal() {
                 payLink.setAttribute('aria-disabled', 'false');
                 payLabel.textContent = 'Continue with UPI';
             }
-            if (isAndroid) {
-                gpayLink.href = `intent://pay?${data.payment_uri.slice('upi://pay?'.length)}#Intent;scheme=upi;package=com.google.android.apps.nbu.paisa.user;end`;
+            if (isAndroid || isIOS) {
+                gpayLink.href = isIOS
+                    ? `gpay://${data.payment_uri.slice('upi://'.length).replace(/^pay\?/, 'upi/pay?')}`
+                    : `intent://pay?${data.payment_uri.slice('upi://pay?'.length)}#Intent;scheme=upi;package=com.google.android.apps.nbu.paisa.user;end`;
                 gpayLink.hidden = false;
                 gpayLink.setAttribute('aria-disabled', 'false');
             }
             status.textContent = canLaunchUpiApp
-                ? 'If your UPI app does not open, use the QR or copy the UPI ID. Payment is optional and is not confirmed by this portal.'
-                : 'Scan the QR using a UPI app on your phone. Payment is optional and is not confirmed by this portal.';
+                ? 'If your app rejects a link, try the original QR or copy the UPI ID and pay directly in your app. The portal cannot confirm payments.'
+                : 'Scan the QR using a UPI app on your phone, or copy the UPI ID and pay manually. The portal cannot confirm payments.';
         } catch (error) {
             if (expectedRevision !== revision || panel.hidden) return;
             clearPayment();
@@ -602,6 +640,7 @@ async function initSupportPortal() {
         closeButton.focus();
     });
     closeButton.addEventListener('click', () => closePanel(true));
+    qrModeButton.addEventListener('click', () => { if (switchQr) switchQr(); });
     document.addEventListener('click', event => {
         if (!panel.hidden && !widget.contains(event.target)) closePanel(panel.contains(document.activeElement));
     });

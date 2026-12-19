@@ -110,9 +110,19 @@ BREVO_API_KEY = os.getenv("BREVO_API_KEY", "")
 SENDGRID_API_KEY = os.getenv("SENDGRID_API_KEY", "")
 
 # Voluntary homepage contributions use a UPI deep link; no payment credentials are stored here.
+# Public recipient configuration restored from the previous release's verified QR.
+# A complete environment override takes precedence. Never substitute this QR for
+# a different recipient or for an invalid/partially configured override.
+SUPPORT_ORIGINAL_UPI_ID = "mala9994709538@oksbi"
+SUPPORT_ORIGINAL_DISPLAY_NAME = "Mala Vimal"
 SUPPORT_UPI_ID = os.getenv("SUPPORT_UPI_ID", "").strip()
 SUPPORT_DISPLAY_NAME = os.getenv("SUPPORT_DISPLAY_NAME", "").strip()
 SUPPORT_ENABLED = os.getenv("SUPPORT_ENABLED", "true").strip().lower() in {"true", "1", "yes", "on"}
+# The public original recipient is the default only if neither override is set.
+# Set SUPPORT_ENABLED=false to disable all contribution options explicitly.
+if not SUPPORT_UPI_ID and not SUPPORT_DISPLAY_NAME:
+    SUPPORT_UPI_ID = SUPPORT_ORIGINAL_UPI_ID
+    SUPPORT_DISPLAY_NAME = SUPPORT_ORIGINAL_DISPLAY_NAME
 
 GRADE_POINTS = {
     "O": 10, "A+": 9, "A": 8, "B+": 7, "B": 6, "C": 5, "D": 4,
@@ -3936,14 +3946,18 @@ def get_grade_summary(
 # PUBLIC STATS (Homepage Ticker)
 # ==========================================
 def _support_config():
-    # Fail closed: never substitute a stale or hardcoded recipient.
+    # Fail closed for disabled, partial or invalid recipient configuration.
     if not SUPPORT_ENABLED or not SUPPORT_UPI_ID or not SUPPORT_DISPLAY_NAME:
         return {"enabled": False}
     if not re.fullmatch(r"[A-Za-z0-9._-]{2,128}@[A-Za-z][A-Za-z0-9.-]{1,63}", SUPPORT_UPI_ID):
         return {"enabled": False}
     if len(SUPPORT_DISPLAY_NAME) > 70 or any(ord(c) < 32 or ord(c) == 127 for c in SUPPORT_DISPLAY_NAME):
         return {"enabled": False}
-    return {"enabled": True, "upi_id": SUPPORT_UPI_ID, "display_name": SUPPORT_DISPLAY_NAME}
+    original_qr = (SUPPORT_UPI_ID == SUPPORT_ORIGINAL_UPI_ID
+                   and SUPPORT_DISPLAY_NAME == SUPPORT_ORIGINAL_DISPLAY_NAME
+                   and os.path.isfile(os.path.join(BASE_DIR, "..", "frontend", "support_upi_qr.png")))
+    return {"enabled": True, "upi_id": SUPPORT_UPI_ID, "display_name": SUPPORT_DISPLAY_NAME,
+            "original_qr": original_qr}
 
 
 @app.get("/support/config")
@@ -3960,19 +3974,27 @@ def get_support_payment(amount: int = Query(ge=1, le=50000)):
     headers = {"Cache-Control": "no-store"}
     if not config["enabled"]:
         return JSONResponse(config, headers=headers)
-    import qrcode
+    # Reference distinguishes separately generated requests; this is a direct
+    # voluntary UPI transfer, not a merchant checkout or payment confirmation.
     params = urlencode({"pa": config["upi_id"], "pn": config["display_name"],
-                        "am": f"{amount}.00", "cu": "INR", "tn": "Support PTU Grade Portal"}, quote_via=quote)
+                        "am": f"{amount}.00", "cu": "INR", "tn": "Support PTU Grade Portal",
+                        "tr": "PTU" + secrets.token_hex(12)}, quote_via=quote)
     uri = "upi://pay?" + params
-    qr = qrcode.QRCode(error_correction=qrcode.constants.ERROR_CORRECT_M, box_size=8, border=4)
-    qr.add_data(uri)
-    qr.make(fit=True)
-    image = qr.make_image(fill_color="black", back_color="white")
-    buffer = io.BytesIO()
-    image.save(buffer, format="PNG")
+    qr_data = None
+    try:
+        import qrcode
+        qr = qrcode.QRCode(error_correction=qrcode.constants.ERROR_CORRECT_M, box_size=8, border=4)
+        qr.add_data(uri)
+        qr.make(fit=True)
+        image = qr.make_image(fill_color="black", back_color="white")
+        buffer = io.BytesIO()
+        image.save(buffer, format="PNG")
+        qr_data = "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode("ascii")
+    except Exception:
+        # A missing/broken QR renderer must not disable valid payment links.
+        logger.exception("Support QR generation failed; direct UPI remains available")
     return JSONResponse({**config, "amount": amount, "payment_uri": uri,
-                         "qr_data": "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode("ascii")},
-                        headers=headers)
+                         "qr_data": qr_data}, headers=headers)
 
 @app.get("/stats/public")
 def get_public_stats(subjects_db: Session = Depends(get_subjects_db)):
