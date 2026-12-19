@@ -447,168 +447,180 @@ async function initSupportPortal() {
     const payLabel = $('support-pay-label');
     const copyButton = $('support-copy-upi');
     const upiDisplay = $('support-upi-display');
+    const qrCard = $('support-qr-card');
     const qrImage = $('support-qr-image');
     const qrHint = $('support-qr-hint');
+    const qrName = $('support-qr-name');
+    const qrVpa = $('support-qr-vpa');
     const status = $('support-status');
     const amountInput = $('support-custom-amount');
     const amountButtons = Array.from(document.querySelectorAll('[data-support-amount]'));
-    if (!widget || !toggleButton || !panel || !closeButton || !payLink || !gpayLink || !payLabel || !copyButton || !upiDisplay || !qrImage || !qrHint || !status || !amountInput) return;
+    if (![widget, toggleButton, closeButton, panel, payLink, gpayLink, payLabel, copyButton, upiDisplay, qrCard, qrImage, qrHint, qrName, qrVpa, status, amountInput].every(Boolean)) return;
     const userAgent = navigator.userAgent || '';
     const isAndroid = /Android/i.test(userAgent);
     const canLaunchUpiApp = navigator.userAgentData?.mobile === true
         || /Android|iPhone|iPad|iPod|IEMobile|Windows Phone/i.test(userAgent)
         || (/Macintosh/i.test(userAgent) && navigator.maxTouchPoints > 1);
-
+    let recipient = '';
+    let request = null;
+    let revision = 0;
+    let timer = null;
+    const setAmountControls = (enabled) => {
+        amountInput.disabled = !enabled;
+        amountButtons.forEach(button => { button.disabled = !enabled; });
+    };
+    const clearPayment = () => {
+        recipient = '';
+        [payLink, gpayLink].forEach(link => {
+            link.removeAttribute('href');
+            link.setAttribute('aria-disabled', 'true');
+            link.hidden = true;
+        });
+        copyButton.disabled = true;
+        upiDisplay.hidden = true;
+        upiDisplay.textContent = '';
+        qrCard.hidden = true;
+        qrImage.removeAttribute('src');
+        qrName.textContent = qrVpa.textContent = qrHint.textContent = '';
+    };
+    const cancelPending = () => {
+        revision++;
+        if (request) request.abort();
+        clearTimeout(timer);
+    };
     const closePanel = (returnFocus = false) => {
         panel.hidden = true;
         toggleButton.setAttribute('aria-expanded', 'false');
+        cancelPending();
+        clearPayment();
         if (returnFocus) toggleButton.focus();
     };
-
-    toggleButton.addEventListener('click', () => {
-        const opening = panel.hidden;
-        panel.hidden = !opening;
-        toggleButton.setAttribute('aria-expanded', String(opening));
-        if (opening) {
-            (panel.querySelector('[data-support-amount]:not(:disabled)') || closeButton).focus();
+    const refreshPayment = async (expectedRevision) => {
+        if (expectedRevision !== revision || panel.hidden) return;
+        const amount = Number(amountInput.value);
+        if (!Number.isInteger(amount) || amount < 1 || amount > 50000) {
+            status.textContent = 'Choose a whole rupee amount from ₹1 to ₹50,000.';
+            return;
         }
+        const controller = new AbortController();
+        request = controller;
+        const timeout = setTimeout(() => controller.abort(), 12000);
+        try {
+            const response = await fetch(`${API_URL}/support/payment?amount=${amount}`, {
+                cache: 'no-store', signal: controller.signal
+            });
+            if (!response.ok) throw new Error('Payment configuration unavailable');
+            const data = await response.json();
+            if (expectedRevision !== revision || panel.hidden) return;
+            if (data.enabled !== true) {
+                setAmountControls(false);
+                status.textContent = 'Contributions are currently unavailable. Portal access remains free.';
+                return;
+            }
+            const upiId = data.upi_id;
+            const name = data.display_name;
+            if (typeof upiId !== 'string' || !/^[A-Za-z0-9._-]{2,128}@[A-Za-z][A-Za-z0-9.-]{1,63}$/.test(upiId)
+                || typeof name !== 'string' || !name.trim() || name.length > 70
+                || data.amount !== amount || typeof data.payment_uri !== 'string' || !data.payment_uri.startsWith('upi://pay?')
+                || typeof data.qr_data !== 'string' || !/^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(data.qr_data)) {
+                throw new Error('Invalid payment details');
+            }
+            const params = new URLSearchParams(data.payment_uri.slice('upi://pay?'.length));
+            if (params.get('pa') !== upiId || params.get('pn') !== name || params.get('am') !== amount.toFixed(2) || params.get('cu') !== 'INR') {
+                throw new Error('Inconsistent payment details');
+            }
+            // Validate the QR image loads before exposing any payment controls.
+            const image = new Image();
+            image.src = data.qr_data;
+            await image.decode();
+            if (expectedRevision !== revision || panel.hidden) return;
+            recipient = upiId;
+            upiDisplay.textContent = `UPI ID: ${upiId}`;
+            upiDisplay.hidden = false;
+            qrName.textContent = name;
+            qrVpa.textContent = upiId;
+            qrHint.textContent = `Scan with your UPI app to contribute ₹${amount.toLocaleString('en-IN')}. Verify the recipient and amount before paying.`;
+            qrImage.src = data.qr_data;
+            qrCard.hidden = false;
+            copyButton.disabled = false;
+            setAmountControls(true);
+            if (canLaunchUpiApp) {
+                payLink.href = data.payment_uri;
+                payLink.hidden = false;
+                payLink.setAttribute('aria-disabled', 'false');
+                payLabel.textContent = 'Continue with UPI';
+            }
+            if (isAndroid) {
+                gpayLink.href = `intent://pay?${data.payment_uri.slice('upi://pay?'.length)}#Intent;scheme=upi;package=com.google.android.apps.nbu.paisa.user;end`;
+                gpayLink.hidden = false;
+                gpayLink.setAttribute('aria-disabled', 'false');
+            }
+            status.textContent = canLaunchUpiApp
+                ? 'If your UPI app does not open, use the QR or copy the UPI ID. Payment is optional and is not confirmed by this portal.'
+                : 'Scan the QR using a UPI app on your phone. Payment is optional and is not confirmed by this portal.';
+        } catch (error) {
+            if (expectedRevision !== revision || panel.hidden) return;
+            clearPayment();
+            status.textContent = 'Payment details could not be verified. Close and reopen Support to retry.';
+        } finally {
+            clearTimeout(timeout);
+            if (request === controller) request = null;
+        }
+    };
+    const updatePayment = (delay = 0) => {
+        cancelPending();
+        clearPayment();
+        const amount = Number(amountInput.value);
+        if (!Number.isInteger(amount) || amount < 1 || amount > 50000) {
+            status.textContent = 'Choose a whole rupee amount from ₹1 to ₹50,000.';
+            return;
+        }
+        status.textContent = 'Preparing secure payment details…';
+        const current = revision;
+        timer = setTimeout(() => refreshPayment(current), delay);
+    };
+    toggleButton.addEventListener('click', () => {
+        if (!panel.hidden) { closePanel(true); return; }
+        panel.hidden = false;
+        toggleButton.setAttribute('aria-expanded', 'true');
+        setAmountControls(true);
+        updatePayment();
+        closeButton.focus();
     });
-
     closeButton.addEventListener('click', () => closePanel(true));
-    document.addEventListener('click', (event) => {
-        if (!widget.contains(event.target)) closePanel(panel.contains(document.activeElement));
+    document.addEventListener('click', event => {
+        if (!panel.hidden && !widget.contains(event.target)) closePanel(panel.contains(document.activeElement));
     });
-    document.addEventListener('keydown', (event) => {
+    document.addEventListener('keydown', event => {
         if (event.key === 'Escape' && !panel.hidden) closePanel(true);
     });
-
-    let supportConfig;
-    let usingFallbackConfig = false;
-    try {
-        const response = await fetch(`${API_URL}/support/config`);
-        const data = await response.json();
-        if (!response.ok) throw new Error(data.detail || 'Support payments are unavailable.');
-        supportConfig = data;
-    } catch (error) {
-        const fallbackUpiId = $('support-qr-vpa')?.textContent.trim();
-        const fallbackDisplayName = $('support-qr-name')?.textContent.trim();
-        if (!fallbackUpiId || !fallbackDisplayName) {
-            status.textContent = 'Payment settings could not be loaded. Scan the QR code to contribute.';
-            return;
-        }
-        supportConfig = { enabled: true, upi_id: fallbackUpiId, display_name: fallbackDisplayName };
-        usingFallbackConfig = true;
-    }
-
-    if (!supportConfig.enabled) {
-        status.textContent = 'Scan the QR with any UPI app and enter your contribution amount.';
-        payLabel.textContent = 'Use the QR code';
-        return;
-    }
-
-    const upiId = String(supportConfig.upi_id || '');
-    const displayName = String(supportConfig.display_name || '');
-    if (!upiId || !displayName) {
-        status.textContent = 'Scan the QR to pay; the UPI button setup is incomplete.';
-        payLabel.textContent = 'UPI button unavailable';
-        return;
-    }
-
-    upiDisplay.hidden = false;
-    upiDisplay.textContent = `UPI ID: ${upiId}`;
-    $('support-qr-name').textContent = displayName;
-    $('support-qr-vpa').textContent = upiId;
-    const qrMatchesPaymentDetails = qrImage.dataset.supportUpiId === upiId;
-    qrImage.hidden = !qrMatchesPaymentDetails;
-    qrHint.textContent = qrMatchesPaymentDetails
-        ? 'Scan with any UPI app and enter your amount.'
-        : 'QR unavailable for these UPI details. Use a payment button or copy the UPI ID.';
-    copyButton.disabled = false;
-    amountButtons.forEach((button) => { button.disabled = false; });
-    amountInput.disabled = false;
-    payLabel.textContent = 'Continue with UPI';
-    gpayLink.hidden = !isAndroid;
-
-    const updatePaymentLink = () => {
-        const amount = Number(amountInput.value);
-        const validAmount = Number.isInteger(amount) && amount >= 1 && amount <= 50000;
-        if (!validAmount) {
-            payLink.href = '#';
-            payLink.setAttribute('aria-disabled', 'true');
-            gpayLink.href = '#';
-            gpayLink.setAttribute('aria-disabled', 'true');
-            status.textContent = 'Choose an amount from ₹1 to ₹50,000.';
-            return;
-        }
-
-        if (!canLaunchUpiApp) {
-            payLink.href = '#';
-            payLink.setAttribute('aria-disabled', 'true');
-            gpayLink.href = '#';
-            gpayLink.setAttribute('aria-disabled', 'true');
-            payLabel.textContent = 'Open a UPI app';
-            status.textContent = '';
-            return;
-        }
-
-        const params = new URLSearchParams({
-            pa: upiId,
-            pn: displayName,
-            am: amount.toFixed(2),
-            cu: 'INR',
-            tn: 'Support PTU Grade Portal'
-        });
-        payLink.href = `upi://pay?${params.toString()}`;
-        payLink.setAttribute('aria-disabled', 'false');
-        if (isAndroid) {
-            gpayLink.href = `intent://pay?${params.toString()}#Intent;scheme=upi;package=com.google.android.apps.nbu.paisa.user;end`;
-            gpayLink.setAttribute('aria-disabled', 'false');
-        }
-        payLabel.textContent = 'Continue with UPI';
-        status.textContent = usingFallbackConfig
-            ? 'Payment settings are offline; using the UPI details shown here. Your contribution is optional.'
-            : 'Your contribution is optional. Portal access remains free.';
-    };
-
-    amountButtons.forEach((button) => {
-        button.addEventListener('click', () => {
-            amountInput.value = button.dataset.supportAmount || '';
-            amountButtons.forEach((item) => {
-                const selected = item === button;
-                item.classList.toggle('is-selected', selected);
-                item.setAttribute('aria-pressed', String(selected));
-            });
-            updatePaymentLink();
-        });
+    const syncSelection = () => amountButtons.forEach(button => {
+        const selected = button.dataset.supportAmount === amountInput.value;
+        button.classList.toggle('is-selected', selected);
+        button.setAttribute('aria-pressed', String(selected));
     });
-
-    amountInput.addEventListener('input', () => {
-        amountButtons.forEach((button) => {
-            const selected = button.dataset.supportAmount === amountInput.value;
-            button.classList.toggle('is-selected', selected);
-            button.setAttribute('aria-pressed', String(selected));
-        });
-        updatePaymentLink();
-    });
-
-    payLink.addEventListener('click', (event) => {
-        if (payLink.getAttribute('aria-disabled') === 'true') event.preventDefault();
-    });
-
-    gpayLink.addEventListener('click', (event) => {
-        if (gpayLink.getAttribute('aria-disabled') === 'true') event.preventDefault();
-    });
-
+    amountButtons.forEach(button => button.addEventListener('click', () => {
+        amountInput.value = button.dataset.supportAmount || '';
+        syncSelection();
+        updatePayment();
+    }));
+    amountInput.addEventListener('input', () => { syncSelection(); updatePayment(250); });
+    [payLink, gpayLink].forEach(link => link.addEventListener('click', event => {
+        if (!recipient || link.getAttribute('aria-disabled') === 'true') event.preventDefault();
+    }));
     copyButton.addEventListener('click', async () => {
+        if (!recipient) return;
+        const id = recipient;
+        const current = revision;
         try {
-            await navigator.clipboard.writeText(upiId);
-            status.textContent = 'UPI ID copied. Open your UPI app to make a voluntary contribution.';
+            await navigator.clipboard.writeText(id);
+            if (current === revision) status.textContent = 'UPI ID copied. Verify the recipient and enter your selected amount in your UPI app.';
         } catch (error) {
-            status.textContent = `Copy unavailable. Use this UPI ID in your UPI app: ${upiId}`;
+            if (current === revision) status.textContent = `Copy unavailable. Manually copy this UPI ID: ${id}`;
         }
     });
-
-    updatePaymentLink();
+    clearPayment();
+    setAmountControls(false);
 }
 
 function openReportCardFromHome() {

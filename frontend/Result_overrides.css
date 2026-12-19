@@ -7143,3 +7143,7 @@ body.subjects-active #module-title {
 /* ============================================================
    END LIGHT-THEME GLASSMORPHISM UPGRADE
    ============================================================ */
+
+/* Support: prevent layout rules from exposing unavailable payment controls. */
+#support-panel [hidden] { display: none !important; }
+#support-panel .support-qr-image { max-width: 240px; image-rendering: pixelated; }

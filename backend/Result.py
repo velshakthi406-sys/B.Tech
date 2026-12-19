@@ -110,8 +110,9 @@ BREVO_API_KEY = os.getenv("BREVO_API_KEY", "")
 SENDGRID_API_KEY = os.getenv("SENDGRID_API_KEY", "")
 
 # Voluntary homepage contributions use a UPI deep link; no payment credentials are stored here.
-SUPPORT_UPI_ID = os.getenv("SUPPORT_UPI_ID", "mala9994709538@oksbi").strip()
-SUPPORT_DISPLAY_NAME = os.getenv("SUPPORT_DISPLAY_NAME", "Mala Vimal").strip()[:70]
+SUPPORT_UPI_ID = os.getenv("SUPPORT_UPI_ID", "").strip()
+SUPPORT_DISPLAY_NAME = os.getenv("SUPPORT_DISPLAY_NAME", "").strip()
+SUPPORT_ENABLED = os.getenv("SUPPORT_ENABLED", "true").strip().lower() in {"true", "1", "yes", "on"}
 
 GRADE_POINTS = {
     "O": 10, "A+": 9, "A": 8, "B+": 7, "B": 6, "C": 5, "D": 4,
@@ -3934,17 +3935,44 @@ def get_grade_summary(
 # ==========================================
 # PUBLIC STATS (Homepage Ticker)
 # ==========================================
-@app.get("/support/config")
-def get_support_config():
-    if not SUPPORT_UPI_ID or not SUPPORT_DISPLAY_NAME:
+def _support_config():
+    # Fail closed: never substitute a stale or hardcoded recipient.
+    if not SUPPORT_ENABLED or not SUPPORT_UPI_ID or not SUPPORT_DISPLAY_NAME:
         return {"enabled": False}
     if not re.fullmatch(r"[A-Za-z0-9._-]{2,128}@[A-Za-z][A-Za-z0-9.-]{1,63}", SUPPORT_UPI_ID):
-        raise HTTPException(status_code=503, detail="Support payment UPI ID is invalid.")
-    return {
-        "enabled": True,
-        "upi_id": SUPPORT_UPI_ID,
-        "display_name": SUPPORT_DISPLAY_NAME,
-    }
+        return {"enabled": False}
+    if len(SUPPORT_DISPLAY_NAME) > 70 or any(ord(c) < 32 or ord(c) == 127 for c in SUPPORT_DISPLAY_NAME):
+        return {"enabled": False}
+    return {"enabled": True, "upi_id": SUPPORT_UPI_ID, "display_name": SUPPORT_DISPLAY_NAME}
+
+
+@app.get("/support/config")
+def get_support_config():
+    return JSONResponse(_support_config(), headers={"Cache-Control": "no-store"})
+
+
+@app.get("/support/payment")
+def get_support_payment(amount: int = Query(ge=1, le=50000)):
+    """Return one consistent recipient, payment URI and amount-specific QR."""
+    import base64
+    from urllib.parse import urlencode, quote
+    config = _support_config()
+    headers = {"Cache-Control": "no-store"}
+    if not config["enabled"]:
+        return JSONResponse(config, headers=headers)
+    import qrcode
+    params = urlencode({"pa": config["upi_id"], "pn": config["display_name"],
+                        "am": f"{amount}.00", "cu": "INR", "tn": "Support PTU Grade Portal"}, quote_via=quote)
+    uri = "upi://pay?" + params
+    qr = qrcode.QRCode(error_correction=qrcode.constants.ERROR_CORRECT_M, box_size=8, border=4)
+    qr.add_data(uri)
+    qr.make(fit=True)
+    image = qr.make_image(fill_color="black", back_color="white")
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG")
+    return JSONResponse({**config, "amount": amount, "payment_uri": uri,
+                         "qr_data": "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode("ascii")},
+                        headers=headers)
 
 @app.get("/stats/public")
 def get_public_stats(subjects_db: Session = Depends(get_subjects_db)):
