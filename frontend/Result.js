@@ -12,6 +12,20 @@
 // Auto-detect backend API URL for local testing and public cloud deployment
 const API_URL = window.location.origin;
 
+// Excel exports always use Indian Standard Time, independent of the device timezone.
+const EXCEL_TIME_ZONE = 'Asia/Kolkata';
+function excelDateIST(date = new Date()) {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+        timeZone: EXCEL_TIME_ZONE, year: 'numeric', month: '2-digit', day: '2-digit'
+    }).formatToParts(date);
+    const fields = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
+    return `${fields.year}-${fields.month}-${fields.day}`;
+}
+function excelTimestampIST(date = new Date()) {
+    return date.toLocaleString('en-IN', { timeZone: EXCEL_TIME_ZONE }) + ' IST (GMT+05:30)';
+}
+
+
 // ─── Global State ─────────────────────────────────────────────
 let authToken = localStorage.getItem('token') || null;
 let userRole = localStorage.getItem('role') || null;
@@ -2230,7 +2244,7 @@ function exportResultsToExcel() {
     const ws = XLSX.utils.json_to_sheet(exportData);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'Results');
-    XLSX.writeFile(wb, `PTU_Results_${new Date().toISOString().slice(0,10)}.xlsx`);
+    XLSX.writeFile(wb, `PTU_Results_${excelDateIST()}.xlsx`);
     showToast('Results exported to Excel', 'success');
 }
 
@@ -3856,9 +3870,9 @@ function exportClassReportToExcel() {
         const creditsSortDisplay = creditsSort === 'asc' ? 'Total Credits (Ascending)' : creditsSort === 'desc' ? 'Total Credits (Descending)' : 'None';
 
         const now = new Date();
-        const dateStr = now.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
-        const timeStr = now.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true });
-        const exportTimestamp = `${dateStr}, ${timeStr}`;
+        const dateStr = now.toLocaleDateString('en-IN', { timeZone: EXCEL_TIME_ZONE, day: '2-digit', month: 'short', year: 'numeric' });
+        const timeStr = now.toLocaleTimeString('en-IN', { timeZone: EXCEL_TIME_ZONE, hour: '2-digit', minute: '2-digit', hour12: true });
+        const exportTimestamp = `${dateStr}, ${timeStr} IST (GMT+05:30)`;
 
         // ── 2. Summary Statistics ──
         const totalStudents = allClassReportCache.length;
@@ -4222,7 +4236,7 @@ function exportClassReportToExcel() {
 
         const fileDept = (deptVal || 'All').replace(/[^a-zA-Z0-9_-]/g, '');
         const fileSem = semVal ? `Sem${semVal}` : 'Overall';
-        const fileDate = now.toISOString().slice(0, 10);
+        const fileDate = excelDateIST(now);
         const fileName = `PTU_Class_Report_${fileDept}_${fileSem}_${fileDate}.xlsx`;
 
         XLSX.writeFile(wb, fileName);
@@ -4821,9 +4835,10 @@ function exportGpaExcel() {
             return (ai === -1 ? 99 : ai) - (bi === -1 ? 99 : bi);
         });
 
+        const exportNow = new Date();
         const rows = [
             ['PONDICHERRY TECHNOLOGICAL UNIVERSITY - GPA TRAJECTORY REPORT'],
-            ['Generated on:', new Date().toLocaleString('en-IN')],
+            ['Generated on:', excelTimestampIST(exportNow)],
             [],
             ['STUDENT INFORMATION'],
             ['Register Number:', data.reg_no],
@@ -4872,7 +4887,7 @@ function exportGpaExcel() {
 
         const wb = XLSX.utils.book_new();
         XLSX.utils.book_append_sheet(wb, ws, 'GPA Trajectory');
-        const fileName = `PTU_GPA_Trajectory_${data.reg_no}_${new Date().toISOString().slice(0, 10)}.xlsx`;
+        const fileName = `PTU_GPA_Trajectory_${data.reg_no}_${excelDateIST(exportNow)}.xlsx`;
         XLSX.writeFile(wb, fileName);
         showToast('GPA Trajectory exported to Excel successfully!', 'success');
     } catch (e) {
@@ -5329,7 +5344,7 @@ function exportVisualizationExcel() {
         const semVal = $('vis-filter-sem')?.value || 'All Semesters';
         const deptVal = $('vis-filter-dept')?.value || 'All Departments';
         const now = new Date();
-        const timestamp = now.toLocaleDateString('en-IN') + ', ' + now.toLocaleTimeString('en-IN');
+        const timestamp = excelTimestampIST(now);
 
         const wsData = [
             ['PUDUCHERRY TECHNOLOGICAL UNIVERSITY (PTU)'],
@@ -5385,7 +5400,7 @@ function exportVisualizationExcel() {
         ];
 
         XLSX.utils.book_append_sheet(wb, ws, 'Section_Pass_Analysis');
-        const today = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+        const today = excelDateIST(now).replace(/-/g, '');
         const filename = `PTU_Section_Pass_Percentage_${batchVal}_${today}.xlsx`;
         XLSX.writeFile(wb, filename);
         showToast('Visualization data exported to Excel!', 'success');
@@ -5810,9 +5825,10 @@ function exportSubjectAnalyticsExcel() {
             return;
         }
 
+        const exportNow = new Date();
         const rows = [
             ['PONDICHERRY TECHNOLOGICAL UNIVERSITY - COURSE PERFORMANCE REPORT'],
-            ['Generated on:', new Date().toLocaleString('en-IN')],
+            ['Generated on:', excelTimestampIST(exportNow)],
             ['Batch Filter:', currentSubBatchFilter],
             ['Semester Filter:', $('vis-sub-filter-sem')?.value || 'All'],
             ['Department Filter:', $('vis-sub-filter-dept')?.value || 'All'],
@@ -5841,7 +5857,7 @@ function exportSubjectAnalyticsExcel() {
         const wb = XLSX.utils.book_new();
         const ws = XLSX.utils.aoa_to_sheet(rows);
         XLSX.utils.book_append_sheet(wb, ws, 'Course Analytics');
-        XLSX.writeFile(wb, `PTU_Course_Analytics_${new Date().toISOString().slice(0, 10)}.xlsx`);
+        XLSX.writeFile(wb, `PTU_Course_Analytics_${excelDateIST(exportNow)}.xlsx`);
         showToast('Course analytics exported to Excel!', 'success');
     } catch (e) {
         showToast('Export failed: ' + e.message, 'error');
@@ -6196,9 +6212,10 @@ function exportPlacementEligibilityExcel() {
             return;
         }
 
+        const exportNow = new Date();
         const rows = [
             ['PONDICHERRY TECHNOLOGICAL UNIVERSITY - CAMPUS PLACEMENT ELIGIBILITY REPORT'],
-            ['Generated on:', new Date().toLocaleString('en-IN')],
+            ['Generated on:', excelTimestampIST(exportNow)],
             ['Batch Filter:', currentPlaceBatchFilter],
             ['Department Filter:', $('vis-place-filter-dept')?.value || 'All'],
             ['Tier Filter:', $('vis-place-filter-tier')?.value || 'All'],
@@ -6224,7 +6241,7 @@ function exportPlacementEligibilityExcel() {
         const wb = XLSX.utils.book_new();
         const ws = XLSX.utils.aoa_to_sheet(rows);
         XLSX.utils.book_append_sheet(wb, ws, 'Placement Roster');
-        XLSX.writeFile(wb, `PTU_Placement_Eligibility_${new Date().toISOString().slice(0, 10)}.xlsx`);
+        XLSX.writeFile(wb, `PTU_Placement_Eligibility_${excelDateIST(exportNow)}.xlsx`);
         showToast('Placement roster exported to Excel!', 'success');
     } catch (e) {
         showToast('Export failed: ' + e.message, 'error');
@@ -6289,9 +6306,9 @@ function exportGradesToExcel() {
         const creditsSortDisplay = creditsSort === 'asc' ? 'Total Credits (Ascending)' : creditsSort === 'desc' ? 'Total Credits (Descending)' : 'None';
 
         const now = new Date();
-        const dateStr = now.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
-        const timeStr = now.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true });
-        const exportTimestamp = `${dateStr}, ${timeStr}`;
+        const dateStr = now.toLocaleDateString('en-IN', { timeZone: EXCEL_TIME_ZONE, day: '2-digit', month: 'short', year: 'numeric' });
+        const timeStr = now.toLocaleTimeString('en-IN', { timeZone: EXCEL_TIME_ZONE, hour: '2-digit', minute: '2-digit', hour12: true });
+        const exportTimestamp = `${dateStr}, ${timeStr} IST (GMT+05:30)`;
 
         // ── 2. Summary Statistics ──
         const totalStudents = allGradesCache.length;
@@ -6654,7 +6671,7 @@ function exportGradesToExcel() {
 
         const fileDept = (deptVal || 'All').replace(/[^a-zA-Z0-9_-]/g, '');
         const fileSem = semVal ? `Sem${semVal}` : 'Overall';
-        const fileDate = now.toISOString().slice(0, 10);
+        const fileDate = excelDateIST(now);
         const fileName = `PTU_SGPA_CGPA_${fileDept}_${fileSem}_${fileDate}.xlsx`;
 
         XLSX.writeFile(wb, fileName);
@@ -6678,7 +6695,7 @@ function exportGradesToExcel() {
             const wsFallback = XLSX.utils.json_to_sheet(fallbackData);
             const wbFallback = XLSX.utils.book_new();
             XLSX.utils.book_append_sheet(wbFallback, wsFallback, 'SGPA_CGPA_Summary');
-            XLSX.writeFile(wbFallback, `PTU_Grades_Summary_${new Date().toISOString().slice(0,10)}.xlsx`);
+            XLSX.writeFile(wbFallback, `PTU_Grades_Summary_${excelDateIST()}.xlsx`);
             showToast('Grades exported (basic mode)', 'info');
         } catch (innerErr) {
             showToast('Failed to export grades to Excel: ' + innerErr.message, 'error');
@@ -7174,11 +7191,11 @@ async function handleTrackStudentsExport() {
         
         // Extract filename from Content-Disposition header or use default
         const contentDisposition = response.headers.get('Content-Disposition');
-        let filename = 'tracked_students.xlsx';
+        let filename = `Report_Card_Viewing_Status_${excelDateIST().split('-').reverse().join('.')}.xlsx`;
         if (contentDisposition) {
-            const filenameMatch = contentDisposition.match(/filename="?(.+)"?/i);
+            const filenameMatch = contentDisposition.match(/filename\s*=\s*(?:"([^"]+)"|([^;]+))/i);
             if (filenameMatch) {
-                filename = filenameMatch[1];
+                filename = (filenameMatch[1] || filenameMatch[2]).trim();
             }
         }
 

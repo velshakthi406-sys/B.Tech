@@ -5028,6 +5028,10 @@ def export_tracked_students_csv(
         # Sort batches by name
         sorted_batches = sorted(batch_data.keys())
         
+        # Use one India Standard Time instant for the visible report and filename.
+        # Keep authentication and stored database timestamps in UTC.
+        export_now_ist = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=5, minutes=30)))
+
         # Create Excel workbook
         wb = Workbook()
         wb.remove(wb.active)  # Remove default sheet
@@ -5065,7 +5069,7 @@ def export_tracked_students_csv(
         # Subtitle
         summary_ws.merge_cells('A2:E2')
         subtitle_cell = summary_ws['A2']
-        subtitle_cell.value = f"Generated on {datetime.datetime.utcnow().strftime('%B %d, %Y at %H:%M UTC')}"
+        subtitle_cell.value = f"Generated on {export_now_ist.strftime('%B %d, %Y at %H:%M IST (GMT+05:30)')}"
         subtitle_cell.font = Font(name='Calibri', size=10, italic=True, color='666666')
         subtitle_cell.alignment = center_align
         summary_ws.row_dimensions[2].height = 18
@@ -5230,7 +5234,7 @@ def export_tracked_students_csv(
         
         # Return as downloadable Excel file
         from fastapi.responses import StreamingResponse
-        timestamp = datetime.datetime.utcnow().strftime("%d.%m.%Y")
+        timestamp = export_now_ist.strftime("%d.%m.%Y")
         filename = f"Report_Card_Viewing_Status_{timestamp}.xlsx"
         
         return StreamingResponse(
