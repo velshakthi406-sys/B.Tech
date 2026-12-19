@@ -1,0 +1,42 @@
+services:
+- type: web
+  name: ptu-grade-portal
+  runtime: python
+  region: oregon
+  plan: free
+  buildCommand: pip install -r backend/requirements.txt
+  startCommand: uvicorn Result:app --host 0.0.0.0 --port $PORT --app-dir backend --workers
+    1 --no-access-log
+  envVars:
+  - key: SECRET_KEY
+    generateValue: true
+  - key: REFRESH_SECRET_KEY
+    generateValue: true
+  - key: REPORT_CARD_TOKEN_SECRET
+    generateValue: true
+  - key: STAFF_OTP_TOKEN_SECRET
+    generateValue: true
+  - key: BREVO_API_KEY
+    sync: false
+  - key: BREVO_FROM_EMAIL
+    sync: false
+  - key: SUPPORT_UPI_ID
+    sync: false
+  - key: SUPPORT_DISPLAY_NAME
+    sync: false
+  - key: RESEND_API_KEY
+    sync: false
+  - key: SMTP_HOST
+    sync: false
+  - key: SMTP_PORT
+    sync: false
+  - key: SMTP_USERNAME
+    sync: false
+  - key: SMTP_PASSWORD
+    sync: false
+  - key: SMTP_USE_SSL
+    sync: false
+  - key: SMTP_FROM_EMAIL
+    sync: false
+  - key: SMTP_FROM_NAME
+    sync: false
