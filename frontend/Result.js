@@ -460,22 +460,19 @@ async function initSupportPortal() {
     const gpayLink = $('support-gpay-link');
     const payLabel = $('support-pay-label');
     const copyButton = $('support-copy-upi');
-    const upiDisplay = $('support-upi-display');
     const qrCard = $('support-qr-card');
     const qrImage = $('support-qr-image');
     const qrHint = $('support-qr-hint');
-    const qrName = $('support-qr-name');
-    const qrVpa = $('support-qr-vpa');
     const status = $('support-status');
     const amountInput = $('support-custom-amount');
     const amountButtons = Array.from(document.querySelectorAll('[data-support-amount]'));
-    if (![widget, toggleButton, closeButton, panel, payLink, gpayLink, payLabel, copyButton, upiDisplay, qrCard, qrImage, qrHint, qrName, qrVpa, status, amountInput].every(Boolean)) return;
+    if (![widget, toggleButton, closeButton, panel, payLink, gpayLink, payLabel, copyButton, qrCard, qrImage, qrHint, status, amountInput].every(Boolean)) return;
     const userAgent = navigator.userAgent || '';
     const isAndroid = /Android/i.test(userAgent);
     const isIOS = /iPhone|iPad|iPod/i.test(userAgent) || (/Macintosh/i.test(userAgent) && navigator.maxTouchPoints > 1);
     const canLaunchUpiApp = navigator.userAgentData?.mobile === true || isAndroid || isIOS || /IEMobile|Windows Phone/i.test(userAgent);
     const originalId = qrImage.dataset.supportUpiId;
-    const originalName = qrName.textContent.trim();
+    const originalName = qrImage.dataset.supportDisplayName;
     let recipient = null;
     let request = null;
     let revision = 0;
@@ -494,8 +491,6 @@ async function initSupportPortal() {
         copyButton.disabled = true;
         amountInput.disabled = true;
         amountButtons.forEach(button => { button.disabled = true; });
-        upiDisplay.hidden = true;
-        upiDisplay.textContent = '';
         qrCard.hidden = true;
     };
     const cancelPending = () => { revision++; if (request) request.abort(); };
@@ -551,14 +546,10 @@ async function initSupportPortal() {
             if (typeof data.upi_id !== 'string' || !/^[A-Za-z0-9._-]{2,128}@[A-Za-z][A-Za-z0-9.-]{1,63}$/.test(data.upi_id)
                 || typeof data.display_name !== 'string' || !data.display_name.trim() || data.display_name.length > 70) throw new Error('Invalid payment details');
             recipient = data;
-            upiDisplay.textContent = `UPI ID: ${data.upi_id}`;
-            upiDisplay.hidden = false;
             // Never substitute a generated QR or show the original for a different recipient.
             if (data.original_qr === true && data.upi_id === originalId && data.display_name === originalName) {
                 qrCard.hidden = false;
                 qrImage.hidden = false;
-                qrName.textContent = originalName;
-                qrVpa.textContent = originalId;
                 qrHint.textContent = 'Scan with any UPI app and enter your amount.';
                 qrImage.onerror = () => {
                     if (current !== revision || panel.hidden) return;
@@ -610,7 +601,7 @@ async function initSupportPortal() {
             await navigator.clipboard.writeText(id);
             if (current === revision) status.textContent = 'UPI ID copied. Open your UPI app to make a voluntary contribution.';
         } catch (error) {
-            if (current === revision) status.textContent = `Copy unavailable. Use this UPI ID in your UPI app: ${id}`;
+            if (current === revision) status.textContent = 'Copy unavailable. Scan the QR code or use a payment button.';
         }
     });
     clearPayment();
