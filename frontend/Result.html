@@ -53,7 +53,7 @@
 
   <!-- Stylesheet - Load asynchronously -->
   <link rel="stylesheet" href="Result.css" />
-  <link rel="stylesheet" href="Result_overrides.css" />
+  <link rel="stylesheet" href="Result_overrides.css?v=support-original-20261219" />
 
   <!-- Mobile Responsive Styles -->
   <link rel="stylesheet" href="Result_mobile.css" />
@@ -276,7 +276,7 @@
               </svg>
               <span>Open Google Pay</span>
             </a>
-            <a id="support-pay-link" class="support-pay-button" href="#" aria-disabled="true" hidden>
+            <a id="support-pay-link" class="support-pay-button" href="#" aria-disabled="true">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
                 stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <rect x="5" y="2" width="14" height="20" rx="2" />
@@ -299,12 +299,12 @@
           </p>
         </div>
         <div id="support-qr-card" class="support-qr-card" hidden>
-          <img id="support-qr-image" class="support-qr-image"
-            alt="Amount-specific UPI payment QR code. Scan with a UPI app." />
-          <p id="support-qr-name" class="support-qr-title"></p>
-          <p id="support-qr-hint" class="support-qr-hint"></p>
-          <p id="support-qr-vpa" class="support-qr-vpa"></p>
-          <button id="support-qr-mode" class="support-copy-button" type="button" hidden>Use original UPI QR</button>
+          <img id="support-qr-image" class="support-qr-image" src="support_upi_qr.png"
+            data-support-upi-id="mala9994709538@oksbi"
+            alt="UPI payment QR code. Scan with Google Pay, PhonePe, or another UPI app." />
+          <p id="support-qr-name" class="support-qr-title">Mala Vimal</p>
+          <p id="support-qr-hint" class="support-qr-hint">Scan with any UPI app and enter your amount.</p>
+          <p id="support-qr-vpa" class="support-qr-vpa">mala9994709538@oksbi</p>
         </div>
       </section>
     </div>
@@ -4058,7 +4058,7 @@
   </div>
 
   <!-- App scripts - Defer for better performance -->
-  <script src="Result.js?v=support-fix-20261219" defer></script>
+  <script src="Result.js?v=support-original-20261219" defer></script>
   <script src="Result_motion.js" defer></script>
 
 </body>

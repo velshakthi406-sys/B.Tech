@@ -3967,34 +3967,16 @@ def get_support_config():
 
 @app.get("/support/payment")
 def get_support_payment(amount: int = Query(ge=1, le=50000)):
-    """Return one consistent recipient, payment URI and amount-specific QR."""
-    import base64
+    """Return the verified payment link; the original static QR is the only QR."""
     from urllib.parse import urlencode, quote
     config = _support_config()
     headers = {"Cache-Control": "no-store"}
     if not config["enabled"]:
         return JSONResponse(config, headers=headers)
-    # Reference distinguishes separately generated requests; this is a direct
-    # voluntary UPI transfer, not a merchant checkout or payment confirmation.
     params = urlencode({"pa": config["upi_id"], "pn": config["display_name"],
-                        "am": f"{amount}.00", "cu": "INR", "tn": "Support PTU Grade Portal",
-                        "tr": "PTU" + secrets.token_hex(12)}, quote_via=quote)
-    uri = "upi://pay?" + params
-    qr_data = None
-    try:
-        import qrcode
-        qr = qrcode.QRCode(error_correction=qrcode.constants.ERROR_CORRECT_M, box_size=8, border=4)
-        qr.add_data(uri)
-        qr.make(fit=True)
-        image = qr.make_image(fill_color="black", back_color="white")
-        buffer = io.BytesIO()
-        image.save(buffer, format="PNG")
-        qr_data = "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode("ascii")
-    except Exception:
-        # A missing/broken QR renderer must not disable valid payment links.
-        logger.exception("Support QR generation failed; direct UPI remains available")
-    return JSONResponse({**config, "amount": amount, "payment_uri": uri,
-                         "qr_data": qr_data}, headers=headers)
+                        "am": f"{amount}.00", "cu": "INR",
+                        "tn": "Support PTU Grade Portal"}, quote_via=quote)
+    return JSONResponse({**config, "amount": amount, "payment_uri": "upi://pay?" + params}, headers=headers)
 
 @app.get("/stats/public")
 def get_public_stats(subjects_db: Session = Depends(get_subjects_db)):
